@@ -1,0 +1,4 @@
+pyserial
+numpy
+matplotlib
+PyQt6  # GUI backend so plt.show() opens a window
