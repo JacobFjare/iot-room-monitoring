@@ -34,47 +34,45 @@ function initMQTT() {
   });
 
 
-client.on("message", (topic, message) => {
-  try {
-    const data = JSON.parse(message.toString());
+  client.on("message", (topic, message) => {
+    try {
+      const data = JSON.parse(message.toString());
 
-    const nodeId = data.uplink_message?.decoded_payload?.node_id;
-    const occupied = data.uplink_message?.decoded_payload?.occupied;
-    const receivedAt = data.received_at;
+      const nodeId = data.uplink_message?.decoded_payload?.node_id;
+      const occupied = data.uplink_message?.decoded_payload?.occupied;
+      const receivedAt = data.received_at;
 
-    // Validate the incoming data
-    if (
-      !Number.isInteger(nodeId) ||
-      nodeId < 0 ||
-      nodeId > 15 ||
-      typeof occupied !== "boolean" ||
-      !receivedAt ||
-      Number.isNaN(Date.parse(receivedAt))
-    ) {
-      console.log("Invalid MQTT payload");
-      return;
+      // Validate the incoming data
+      if (
+        !Number.isInteger(nodeId) ||
+        nodeId < 0 ||
+        nodeId > 15 ||
+        typeof occupied !== "boolean" ||
+        !receivedAt ||
+        Number.isNaN(Date.parse(receivedAt))
+      ) {
+        console.log("Invalid MQTT payload");
+        return;
+      }
+
+      // Map the simulated node to a room
+      const roomId = String(nodeId);
+      console.log("Received TTN message:", {
+        ttnDeviceId: data.end_device_ids?.device_id,
+        nodeId,
+        roomId,
+        occupied,
+        receivedAt
+      });
+
+      if (updateRoom(roomId, occupied, receivedAt)) {
+        broadcastRooms();
+      }
+
+    } catch (err) {
+      console.error("Failed to process MQTT message:", err);
     }
-
-    // Map the simulated node to a room
-    const roomId = String(nodeId);
-    console.log("Received TTN message:", {
-      ttnDeviceId: data.end_device_ids?.device_id,
-      nodeId,
-      roomId,
-      occupied,
-      receivedAt
-    });
-
-    const updated = updateRoom(roomId, occupied, receivedAt);
-
-    if (updated) {
-      broadcastRooms();
-    }
-
-  } catch (err) {
-    console.error("Failed to process MQTT message:", err);
-  }
-});
+  });
 
 
   client.on("error", (err) => {

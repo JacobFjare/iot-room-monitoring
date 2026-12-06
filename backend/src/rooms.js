@@ -115,17 +115,9 @@ const saveReading = db.transaction(
 );
 
 function updateRoom(roomId, occupied, receivedAt) {
-
-  // Room IDs are strings; simulator-specific node validation belongs in MQTT.
   if (
     typeof roomId !== "string" ||
-    roomId.trim().length === 0
-  ) {
-    console.log("Invalid room ID:", roomId);
-    return false;
-  }
-
-  if (
+    roomId.trim().length === 0 ||
     typeof occupied !== "boolean" ||
     typeof receivedAt !== "string"
   ) {
