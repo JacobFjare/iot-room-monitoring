@@ -1,17 +1,6 @@
 
 const db = require("./database");
 
-// Known devices and their display names
-const knownRooms = [
-  { deviceId: "room-101", name: "Room 101" },
-  { deviceId: "room-102", name: "Room 102" },
-  { deviceId: "room-103", name: "Room 103" }
-];
-
-const knownDeviceIds = new Set(
-  knownRooms.map(room => room.deviceId)
-);
-
 // Prepared SQL statements
 const getState = db.prepare(`
   SELECT *
@@ -43,36 +32,39 @@ const saveState = db.prepare(`
     last_seen_at = excluded.last_seen_at
 `);
 
-const getAllStates = db.prepare(`
-  SELECT *
-  FROM room_state
+const getRecordedRooms = db.prepare(`
+  SELECT
+    rooms.device_id,
+    state.occupied,
+    state.state_since,
+    state.last_seen_at
+  FROM (
+    SELECT device_id FROM room_state
+    UNION
+    SELECT device_id FROM occupancy_sessions
+  ) AS rooms
+  LEFT JOIN room_state AS state
+    ON state.device_id = rooms.device_id
+  ORDER BY rooms.device_id
 `);
 
-// Returns rooms in the format Angular expects
+// Keep deviceId in the public payload for frontend compatibility.
+// Its value identifies the room, not the physical TTN device.
 function getRooms() {
-  const states = getAllStates.all();
-
-  const stateById = new Map(
-    states.map(state => [state.device_id, state])
-  );
-
-  return knownRooms.map(room => {
-    const state = stateById.get(room.deviceId);
-
-    return {
-      ...room,
-      occupied: state ? Boolean(state.occupied) : null,
-      stateSince: state?.state_since ?? null,
-      lastSeenAt: state?.last_seen_at ?? null
-    };
-  });
+  return getRecordedRooms.all().map(room => ({
+    deviceId: room.device_id,
+    name: `Room ${room.device_id}`,
+    occupied: room.occupied === null ? null : Boolean(room.occupied),
+    stateSince: room.state_since,
+    lastSeenAt: room.last_seen_at
+  }));
 }
 
 // A transaction keeps state and sessions consistent
 const saveReading = db.transaction(
-  (deviceId, occupied, timestamp) => {
+  (roomId, occupied, timestamp) => {
 
-    const previous = getState.get(deviceId);
+    const previous = getState.get(roomId);
 
     // Ignore duplicate and older readings
     if (
@@ -90,18 +82,18 @@ const saveReading = db.transaction(
 
       // Occupied -> Vacant
       if (previous?.occupied === 1 && !occupied) {
-        const result = endSession.run(timestamp, deviceId);
+        const result = endSession.run(timestamp, roomId);
 
         if (result.changes !== 1) {
           throw new Error(
-            `No open occupancy session for ${deviceId}`
+            `No open occupancy session for ${roomId}`
           );
         }
       }
 
       // Vacant -> Occupied (or first occupied reading)
       if (occupied) {
-        startSession.run(deviceId, timestamp);
+        startSession.run(roomId, timestamp);
       }
     }
 
@@ -112,7 +104,7 @@ const saveReading = db.transaction(
 
     // Always record the newest sensor update
     saveState.run(
-      deviceId,
+      roomId,
       occupied ? 1 : 0,
       stateSince,
       timestamp
@@ -122,14 +114,10 @@ const saveReading = db.transaction(
   }
 );
 
-function updateRoom(deviceId, occupied, receivedAt) {
-
-  if (!knownDeviceIds.has(deviceId)) {
-    console.log("Unknown device:", deviceId);
-    return false;
-  }
-
+function updateRoom(roomId, occupied, receivedAt) {
   if (
+    typeof roomId !== "string" ||
+    roomId.trim().length === 0 ||
     typeof occupied !== "boolean" ||
     typeof receivedAt !== "string"
   ) {
@@ -144,7 +132,7 @@ function updateRoom(deviceId, occupied, receivedAt) {
 
   const timestamp = new Date(milliseconds).toISOString();
 
-  return saveReading(deviceId, occupied, timestamp);
+  return saveReading(roomId, occupied, timestamp);
 }
 
 module.exports = {
